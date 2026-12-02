@@ -51,21 +51,38 @@ SPONSOR = re.compile(r"visa sponsorship|sponsor (your|a) visa|relocation (suppor
                      r"highly skilled migrant|kennismigrant", re.I)
 
 
-def http_get(url, retries=3):
+START = time.time()
+LINKEDIN = {"throttled": 0, "blocked": False}
+
+
+def minutes():
+    return (time.time() - START) / 60
+
+
+def http_get(url, retries=2):
+    """GET from LinkedIn. Gives up quickly when LinkedIn rate-limits this machine."""
+    if LINKEDIN["blocked"]:
+        return ""
     for attempt in range(retries):
         req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"})
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=15) as r:
                 return r.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
-            if e.code in (429, 999) or e.code >= 500:
-                time.sleep(10 * (attempt + 1))
+            if e.code in (429, 999):
+                LINKEDIN["throttled"] += 1
+                if LINKEDIN["throttled"] >= CONFIG.get("linkedin_max_throttles", 6):
+                    LINKEDIN["blocked"] = True
+                    print("LinkedIn is rate-limiting this run; skipping the rest of LinkedIn.", file=sys.stderr)
+                    return ""
+                time.sleep(5)
                 continue
-            if e.code == 400:  # past the last page
-                return ""
-            raise
-        except urllib.error.URLError:
-            time.sleep(5 * (attempt + 1))
+            if e.code >= 500:
+                time.sleep(3)
+                continue
+            return ""  # 400 = past the last page, 404 = job gone
+        except (urllib.error.URLError, TimeoutError):
+            time.sleep(2)
     return ""
 
 
@@ -124,11 +141,13 @@ def relevant(job):
 
 def enrich(job):
     """Read the job description to tag language and visa hints."""
-    if job.get("source", "linkedin") == "linkedin":
+    if job.get("source", "linkedin") == "linkedin" and not LINKEDIN["blocked"]:
         body = http_get(DETAIL_URL.format(job["id"]))
         m = re.search(r'class="show-more-less-html__markup[^"]*"[^>]*>(.*?)</div>', body, re.S)
         desc = clean(m.group(1)) if m else ""
         time.sleep(1.5)
+    elif job.get("source", "linkedin") == "linkedin":
+        body, desc = "", ""
     else:
         body, desc = "", job.get("desc", "")
     words = re.findall(r"[a-zà-ÿ]+", desc.lower())
@@ -199,14 +218,8 @@ def main():
 
     seen = set(json.loads(SEEN_FILE.read_text())) if SEEN_FILE.exists() else set()
     new = {}
-    for kw in CONFIG["keywords"]:
-        for job in search(kw, CONFIG["location"], CONFIG["time_range"], CONFIG["max_pages"]):
-            if job["id"] in seen or job["id"] in new or not relevant(job):
-                continue
-            job["keyword"] = f"LinkedIn search \"{kw}\""
-            new[job["id"]] = job
 
-    # Jobs posted only on IND sponsors' own career sites
+    # 1. IND sponsors' own career sites (fast and reliable, so first)
     boards_file = HERE / "boards.json"
     if boards_file.exists() and not args.linkedin_only:
         boards = json.loads(boards_file.read_text(encoding="utf-8"))
@@ -215,6 +228,23 @@ def main():
                 continue
             job["keyword"] = f'{job["company"]} careers page ({job["source"]})'
             new[job["id"]] = job
+        print(f"Career sites: {len(new)} new matches ({minutes():.1f} min)", file=sys.stderr)
+
+    # 2. LinkedIn, within a time budget
+    budget = CONFIG.get("linkedin_minutes", 9)
+    kws = CONFIG["keywords"]
+    start = int(time.time() // 1800) % len(kws)  # rotate so every term gets its turn
+    for kw in kws[start:] + kws[:start]:
+        if LINKEDIN["blocked"] or minutes() > budget:
+            print(f"LinkedIn stopped at keyword '{kw}' (time or rate limit); the rest waits for the next run.",
+                  file=sys.stderr)
+            break
+        for job in search(kw, CONFIG["location"], CONFIG["time_range"], CONFIG["max_pages"]):
+            if job["id"] in seen or job["id"] in new or not relevant(job):
+                continue
+            job["keyword"] = f"LinkedIn search \"{kw}\""
+            new[job["id"]] = job
+    print(f"Total {len(new)} new matches ({minutes():.1f} min)", file=sys.stderr)
 
     sponsors_file = HERE / "ind_sponsors.json"
     sponsors = ({norm_company(n) for n in json.loads(sponsors_file.read_text(encoding="utf-8"))}
@@ -238,6 +268,9 @@ def main():
 
     jobs = sorted(new.values(), key=lambda j: j.get("posted", ""))[: CONFIG["max_posts_per_run"]]
     for job in jobs:
+        if minutes() > CONFIG.get("run_minutes", 16):
+            print("Out of time; remaining jobs will be posted next run.", file=sys.stderr)
+            break
         enrich(job)
         if CONFIG.get("skip_dutch_only") and any("Dutch" in t for t in job["tags"]):
             seen.add(job["id"])

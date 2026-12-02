@@ -61,5 +61,8 @@
   "skip_already_applied": false,
   "exclude_internships": true,
   "internship_pattern": "\\b(intern|internship|interns|stage|stagiair|stagiaire|stagiair\\(e\\)|meewerkstage|stageopdracht|afstudeerstage|afstudeeropdracht|werkstudent|working student|summer 20\\d\\d)\\b",
-  "trainee_needs": "design|marketing|communicat|content|ux|digital|seo|creative|brand|product|media|e-?commerce|online"
+  "trainee_needs": "design|marketing|communicat|content|ux|digital|seo|creative|brand|product|media|e-?commerce|online",
+  "linkedin_minutes": 9,
+  "run_minutes": 16,
+  "linkedin_max_throttles": 6
 }
