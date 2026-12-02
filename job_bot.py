@@ -28,6 +28,7 @@ from pathlib import Path
 
 from ats_sources import ats_jobs, norm_company
 from applied import AppliedChecker
+from sites import site_jobs
 
 HERE = Path(__file__).resolve().parent
 CONFIG = json.loads((HERE / "config.json").read_text(encoding="utf-8"))
@@ -125,6 +126,11 @@ def search(keyword, location, time_range, max_pages):
     return found
 
 
+def dup_key(job):
+    words = sorted(set(re.findall(r"[a-z0-9]+", job["title"].lower())) - {"m", "v", "x", "f", "nl", "en"})
+    return "k:" + norm_company(job["company"]) + ":" + "-".join(words)
+
+
 def relevant(job):
     title = job["title"].lower()
     if not re.search(CONFIG["title_must_match"], title, re.I):
@@ -161,7 +167,7 @@ def enrich(job):
         tags.append("🇳🇱 Dutch-language posting")
     elif DUTCH_REQUIRED.search(desc):
         tags.append("🇳🇱 Dutch required")
-    elif desc:
+    elif desc or job.get("source") == "yourdutchjob":
         tags.append("🇬🇧 English")
     if NO_SPONSOR.search(desc):
         tags.append("⛔ No visa sponsorship")
@@ -230,7 +236,18 @@ def main():
             new[job["id"]] = job
         print(f"Career sites: {len(new)} new matches ({minutes():.1f} min)", file=sys.stderr)
 
-    # 2. LinkedIn, within a time budget
+    # 2. Dutch job sites (yourdutchjob, jobbird, magnet.me)
+    if not args.linkedin_only:
+        before = len(new)
+        for job in site_jobs(CONFIG["keywords"], CONFIG.get("sites_minutes", 5), START):
+            if job["id"] in seen or job["id"] in new or not relevant(job):
+                continue
+            site = {"yourdutchjob": "yourdutchjob.nl", "jobbird": "jobbird.com", "magnet": "magnet.me"}[job["source"]]
+            job["keyword"] = site
+            new[job["id"]] = job
+        print(f"Job sites: {len(new) - before} new matches ({minutes():.1f} min)", file=sys.stderr)
+
+    # 3. LinkedIn, within a time budget
     budget = CONFIG.get("linkedin_minutes", 9)
     kws = CONFIG["keywords"]
     start = int(time.time() // 1800) % len(kws)  # rotate so every term gets its turn
@@ -246,11 +263,23 @@ def main():
             new[job["id"]] = job
     print(f"Total {len(new)} new matches ({minutes():.1f} min)", file=sys.stderr)
 
+    # Same job on several sites: keep one (career site first, then job sites, then LinkedIn)
+    unique, keys = {}, set()
+    for jid, job in new.items():
+        k = dup_key(job)
+        if k in seen or k in keys:
+            continue
+        keys.add(k)
+        job["dup_key"] = k
+        unique[jid] = job
+    new = unique
+
     sponsors_file = HERE / "ind_sponsors.json"
     sponsors = ({norm_company(n) for n in json.loads(sponsors_file.read_text(encoding="utf-8"))}
                 if sponsors_file.exists() else set())
     for job in new.values():
-        job["ind_sponsor"] = job.get("source", "linkedin") != "linkedin" or norm_company(job["company"]) in sponsors
+        on_board = job.get("source", "linkedin") not in ("linkedin", "yourdutchjob", "jobbird", "magnet")
+        job["ind_sponsor"] = on_board or norm_company(job["company"]) in sponsors
     checker = AppliedChecker()
     print(f"Applied list: {len(checker.entries)} rows from {checker.source}", file=sys.stderr)
     for job in new.values():
@@ -287,6 +316,7 @@ def main():
                 time.sleep(30)
             continue
         seen.add(job["id"])
+        seen.add(job.get("dup_key") or dup_key(job))
         SEEN_FILE.write_text(json.dumps(sorted(seen), indent=0))
         time.sleep(3)
 

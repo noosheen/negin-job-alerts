@@ -14,6 +14,13 @@ Posts new UX, product design, UX research and CRO jobs in the Netherlands to the
    directly, so jobs that are never posted on LinkedIn or Indeed are caught too.
    A monthly workflow refreshes the list.
 
+3. **Dutch job sites**: magnet.me and jobbird.com (searched with every keyword) and
+   yourdutchjob.nl (latest English-speaking jobs). werkzoeken.nl, Nationale Vacaturebank,
+   Intermediair, Indeed, Glassdoor, JobLeads and Jooble block automated access with a
+   captcha, so they aren't used.
+
+The same job found on several sites is posted once (matched on company + title).
+
 Each post shows title, company, city, posting date, and tags:
 ✅ IND recognised sponsor · 🇬🇧 English / 🇳🇱 Dutch-language or Dutch required ·
 ✈️ mentions visa or relocation · ⛔ says no visa sponsorship · seniority.
